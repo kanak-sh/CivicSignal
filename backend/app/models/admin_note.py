@@ -47,7 +47,7 @@ class AdminNote(Base):
         nullable=False,
     )
 
-        # Issue associated with this note
+    # Issue associated with this note
     issue: Mapped["Issue"] = relationship(
         back_populates="admin_notes",
     )
