@@ -3,12 +3,18 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 
 from app.database.session import engine
+from app.api.auth import router as auth_router
+
 
 app = FastAPI(
     title="CivicSignal API",
     description="Community Problem Discovery and Prioritization System",
     version="0.1.0",
 )
+
+
+# Register API routers
+app.include_router(auth_router)
 
 
 @app.get("/")
