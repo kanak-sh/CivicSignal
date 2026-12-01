@@ -20,6 +20,7 @@ from app.database.session import Base
 
 if TYPE_CHECKING:
     from app.models.user import User
+    from app.models.report_image import ReportImage
     from app.models.category import Category
     from app.models.locality import Locality
     from app.models.issue_report import IssueReport
@@ -153,4 +154,10 @@ class Report(Base):
     suggested_as_duplicate: Mapped[list["DuplicateSuggestion"]] = relationship(
         back_populates="suggested_report",
         foreign_keys="DuplicateSuggestion.suggested_report_id",
+    )
+
+    # Photographs attached to this report
+    images: Mapped[list["ReportImage"]] = relationship(
+    back_populates="report",
+    cascade="all, delete-orphan",
     )

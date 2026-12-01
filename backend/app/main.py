@@ -1,10 +1,13 @@
 
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from pathlib import Path
 
 from app.database.session import engine
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
+from app.api.reports import router as reports_router
 
 
 app = FastAPI(
@@ -13,10 +16,21 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Serve uploaded report photographs.
+UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
+
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+app.mount(
+    "/uploads",
+    StaticFiles(directory=UPLOAD_DIR),
+    name="uploads",
+)
 
 # Register API routers
 app.include_router(auth_router)
 app.include_router(users_router)
+app.include_router(reports_router)
 
 
 @app.get("/")
