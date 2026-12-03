@@ -9,6 +9,7 @@ from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.api.reports import router as reports_router
 from app.api.reference_data import router as reference_data_router
+from app.api.departments import router as departments_router
 
 
 app = FastAPI(
@@ -33,6 +34,7 @@ app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(reports_router)
 app.include_router(reference_data_router)
+app.include_router(departments_router)
 
 
 @app.get("/")
