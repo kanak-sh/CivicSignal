@@ -1,0 +1,291 @@
+
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_admin, get_db
+from app.models.issue import Issue
+from app.models.issue_report import IssueReport
+from app.models.report import Report
+from app.models.user import User
+from app.models.status_history import StatusHistory
+from app.models.admin_note import AdminNote
+from app.schemas.issue import IssueResponse, IssueReportsResponse, IssueStatusUpdate, IssueStatusHistoryResponse, AdminNoteCreate, AdminNoteResponse
+
+ISSUE_STATUS_TRANSITIONS = {
+    "detected": {"pending_verification"},
+    "pending_verification": {"verified", "rejected"},
+    "verified": {"assigned"},
+    "assigned": {"in_progress"},
+    "in_progress": {"resolved"},
+    "resolved": {"verified"},
+    "rejected": set(),
+}
+
+router = APIRouter(
+    prefix="/issues",
+    tags=["Issue Management"],
+)
+
+
+@router.get(
+    "",
+    response_model=list[IssueResponse],
+)
+def get_issues(
+    issue_status: str | None = Query(default=None, alias="status"),
+    category_id: UUID | None = None,
+    locality_id: UUID | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return paginated community issues with optional filters. Admin access required."""
+
+    query = db.query(Issue)
+
+    if issue_status is not None:
+        query = query.filter(Issue.status == issue_status)
+
+    if category_id is not None:
+        query = query.filter(Issue.category_id == category_id)
+
+    if locality_id is not None:
+        query = query.filter(Issue.locality_id == locality_id)
+
+    issues = (
+        query
+        .order_by(Issue.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    return issues
+
+
+@router.get(
+    "/{issue_id}",
+    response_model=IssueResponse,
+)
+def get_issue_details(
+    issue_id: UUID,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return details of a community issue. Admin access required."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    return issue
+
+@router.get(
+    "/{issue_id}/reports",
+    response_model=IssueReportsResponse,
+)
+def get_issue_reports(
+    issue_id: UUID,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return all citizen reports linked to a community issue. Admin access required."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    linked_reports = (
+        db.query(IssueReport)
+        .filter(IssueReport.issue_id == issue_id)
+        .order_by(IssueReport.linked_at.asc())
+        .all()
+    )
+
+    return IssueReportsResponse(
+        issue_id=issue.id,
+        reports=[link.report for link in linked_reports],
+    )
+
+@router.patch(
+    "/{issue_id}/status",
+    response_model=IssueResponse,
+)
+def update_issue_status(
+    issue_id: UUID,
+    status_data: IssueStatusUpdate,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Update issue status and record the change. Admin access required."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    new_status = status_data.status
+    previous_status = issue.status
+
+    allowed_transitions = ISSUE_STATUS_TRANSITIONS.get(
+        previous_status,
+        set(),
+    )
+
+    if new_status not in allowed_transitions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Status transition from '{previous_status}' to '{new_status}' is not allowed.",
+        )
+
+    try:
+        issue.status = new_status
+
+        history_entry = StatusHistory(
+            issue_id=issue.id,
+            changed_by=current_admin.id,
+            previous_status=previous_status,
+            new_status=new_status,
+            remarks=status_data.remarks,
+        )
+
+        db.add(history_entry)
+        db.commit()
+        db.refresh(issue)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return issue
+
+@router.get(
+    "/{issue_id}/history",
+    response_model=list[IssueStatusHistoryResponse],
+)
+def get_issue_status_history(
+    issue_id: UUID,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return the status history of a community issue. Admin access required."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    history = (
+        db.query(StatusHistory)
+        .filter(StatusHistory.issue_id == issue_id)
+        .order_by(StatusHistory.changed_at.asc())
+        .all()
+    )
+
+    return history
+
+@router.post(
+    "/{issue_id}/notes",
+    response_model=AdminNoteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_note(
+    issue_id: UUID,
+    note_data: AdminNoteCreate,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Add an internal administrator note to a community issue."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    note = AdminNote(
+        issue_id=issue.id,
+        admin_id=current_admin.id,
+        note=note_data.note,
+    )
+
+    try:
+        db.add(note)
+        db.commit()
+        db.refresh(note)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return note
+
+@router.get(
+    "/{issue_id}/notes",
+    response_model=list[AdminNoteResponse],
+)
+def get_issue_notes(
+    issue_id: UUID,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return all internal administrator notes for a community issue."""
+
+    issue = (
+        db.query(Issue)
+        .filter(Issue.id == issue_id)
+        .first()
+    )
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Issue not found.",
+        )
+
+    notes = (
+        db.query(AdminNote)
+        .filter(AdminNote.issue_id == issue_id)
+        .order_by(AdminNote.created_at.asc())
+        .all()
+    )
+
+    return notes
