@@ -51,6 +51,12 @@ class ClusteringRun(Base):
         nullable=False,
     )
 
+    results: Mapped[dict] = mapped_column(
+    JSONB,
+    default=dict,
+    nullable=False,
+    )
+
     reports_processed: Mapped[int] = mapped_column(
         Integer,
         default=0,
