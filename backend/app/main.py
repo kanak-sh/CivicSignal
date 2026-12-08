@@ -11,6 +11,7 @@ from app.api.reports import router as reports_router
 from app.api.reference_data import router as reference_data_router
 from app.api.departments import router as departments_router
 from app.api.issues import router as issues_router
+from app.api.intelligence import router as intelligence_router
 
 
 app = FastAPI(
@@ -37,6 +38,7 @@ app.include_router(reports_router)
 app.include_router(reference_data_router)
 app.include_router(departments_router)
 app.include_router(issues_router)
+app.include_router(intelligence_router)
 
 
 @app.get("/")
