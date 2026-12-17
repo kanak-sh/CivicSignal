@@ -12,6 +12,36 @@ from pydantic import (
 
 from app.schemas.report import ReportResponse
 
+class IssueCreate(BaseModel):
+    """Data required to create a community issue."""
+
+    category_id: UUID
+    locality_id: UUID
+    title: str = Field(min_length=5, max_length=200)
+    description: str | None = Field(
+        default=None,
+        max_length=5000,
+    )
+    report_ids: list[UUID] = Field(min_length=1)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        value = value.strip()
+
+        if len(value) < 5:
+            raise ValueError("Title must contain at least 5 characters.")
+
+        return value
+
+    @field_validator("report_ids")
+    @classmethod
+    def validate_report_ids(cls, value: list[UUID]) -> list[UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("Duplicate report IDs are not allowed.")
+
+        return value
+    
 class IssueResponse(BaseModel):
     """Community issue information returned by the API."""
 

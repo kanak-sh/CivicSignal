@@ -10,7 +10,9 @@ from app.models.report import Report
 from app.models.user import User
 from app.models.status_history import StatusHistory
 from app.models.admin_note import AdminNote
-from app.schemas.issue import IssueResponse, IssueReportsResponse, IssueStatusUpdate, IssueStatusHistoryResponse, AdminNoteCreate, AdminNoteResponse
+from app.models.category import Category
+from app.models.locality import Locality
+from app.schemas.issue import IssueCreate, IssueResponse, IssueReportsResponse, IssueStatusUpdate, IssueStatusHistoryResponse, AdminNoteCreate, AdminNoteResponse
 
 ISSUE_STATUS_TRANSITIONS = {
     "detected": {"pending_verification"},
@@ -26,6 +28,140 @@ router = APIRouter(
     prefix="/issues",
     tags=["Issue Management"],
 )
+
+
+@router.post(
+    "",
+    response_model=IssueResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue(
+    issue_data: IssueCreate,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Create a community issue and link its citizen reports."""
+
+    # 1. Validate category.
+    category = (
+        db.query(Category)
+        .filter(Category.id == issue_data.category_id)
+        .first()
+    )
+
+    if category is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Category not found.",
+        )
+
+    # 2. Validate locality.
+    locality = (
+        db.query(Locality)
+        .filter(Locality.id == issue_data.locality_id)
+        .first()
+    )
+
+    if locality is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Locality not found.",
+        )
+
+    # 3. Retrieve all requested reports.
+    reports = (
+        db.query(Report)
+        .filter(Report.id.in_(issue_data.report_ids))
+        .all()
+    )
+
+    if len(reports) != len(issue_data.report_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or more reports were not found.",
+        )
+
+    # 4. Validate every report before creating the issue.
+    for report in reports:
+
+        if report.category_id != issue_data.category_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="All reports must belong to the selected category.",
+            )
+
+        if report.locality_id != issue_data.locality_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="All reports must belong to the selected locality.",
+            )
+
+        if report.status not in {"submitted", "under_review"}:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Report {report.id} cannot be linked "
+                    f"because its status is '{report.status}'."
+                ),
+            )
+
+        existing_link = (
+            db.query(IssueReport)
+            .filter(IssueReport.report_id == report.id)
+            .first()
+        )
+
+        if existing_link is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Report {report.id} is already linked to an issue.",
+            )
+
+    # 5. Create the community issue.
+    issue = Issue(
+        category_id=issue_data.category_id,
+        locality_id=issue_data.locality_id,
+        title=issue_data.title,
+        description=issue_data.description,
+        priority_score=0,
+        status="pending_verification",
+    )
+
+    try:
+        db.add(issue)
+        db.flush()
+
+        # 6. Link reports and update their statuses.
+        for report in reports:
+            link = IssueReport(
+                issue_id=issue.id,
+                report_id=report.id,
+                linked_by=current_admin.id,
+            )
+
+            report.status = "linked_to_issue"
+            db.add(link)
+
+        # 7. Record initial issue status history.
+        history = StatusHistory(
+            issue_id=issue.id,
+            changed_by=current_admin.id,
+            previous_status=None,
+            new_status="pending_verification",
+            remarks="Community issue created from citizen reports.",
+        )
+
+        db.add(history)
+
+        # 8. Save everything in one transaction.
+        db.commit()
+        db.refresh(issue)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return issue
 
 
 @router.get(
