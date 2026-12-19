@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_admin, get_db
+from app.services.audit_log import create_audit_log
 from app.models.assignment import Assignment
 from app.models.department import Department
 from app.models.issue import Issue
@@ -119,6 +120,26 @@ def create_assignment(
     db.add(history)
 
     try:
+        db.flush()
+
+        create_audit_log(
+            db=db,
+            user_id=current_admin.id,
+            action="assignment_created",
+            entity_type="assignment",
+            entity_id=assignment.id,
+            details={
+                "issue_id": str(issue.id),
+                "department_id": str(department.id),
+                "assigned_to": (
+                    str(assignment_data.assigned_to)
+                    if assignment_data.assigned_to
+                    else None
+                ),
+                "department_name": department.name,
+            },
+        )
+
         db.commit()
         db.refresh(assignment)
     except Exception:
@@ -324,8 +345,24 @@ def update_assignment(
         setattr(assignment, field, value)
 
     try:
+        create_audit_log(
+            db=db,
+            user_id=current_admin.id,
+            action="assignment_updated",
+            entity_type="assignment",
+            entity_id=assignment.id,
+            details={
+                "updated_fields": list(assignment_data.model_dump(
+                    exclude_unset=True
+                ).keys()),
+                "current_status": assignment.status,
+                "issue_id": str(assignment.issue_id),
+            },
+        )
+
         db.commit()
         db.refresh(assignment)
+
     except Exception:
         db.rollback()
         raise

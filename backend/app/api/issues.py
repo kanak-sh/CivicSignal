@@ -13,6 +13,7 @@ from app.models.admin_note import AdminNote
 from app.models.category import Category
 from app.models.locality import Locality
 from app.schemas.issue import IssueCreate, IssueResponse, IssueReportsResponse, IssueStatusUpdate, IssueStatusHistoryResponse, AdminNoteCreate, AdminNoteResponse
+from app.services.audit_log import create_audit_log
 
 ISSUE_STATUS_TRANSITIONS = {
     "detected": {"pending_verification"},
@@ -153,7 +154,22 @@ def create_issue(
 
         db.add(history)
 
-        # 8. Save everything in one transaction.
+        # 8. Record issue creation in the audit log.
+        create_audit_log(
+            db=db,
+            user_id=current_admin.id,
+            action="issue_created",
+            entity_type="issue",
+            entity_id=issue.id,
+            details={
+                "title": issue.title,
+                "category_id": str(issue.category_id),
+                "locality_id": str(issue.locality_id),
+                "linked_report_count": len(reports),
+            },
+        )
+
+        # 9. Save everything in one transaction.
         db.commit()
         db.refresh(issue)
 
@@ -311,6 +327,20 @@ def update_issue_status(
         )
 
         db.add(history_entry)
+
+        create_audit_log(
+            db=db,
+            user_id=current_admin.id,
+            action="issue_status_updated",
+            entity_type="issue",
+            entity_id=issue.id,
+            details={
+                "previous_status": previous_status,
+                "new_status": new_status,
+                "remarks": status_data.remarks,
+            },
+        )
+
         db.commit()
         db.refresh(issue)
 
@@ -385,6 +415,19 @@ def create_issue_note(
 
     try:
         db.add(note)
+        db.flush()
+
+        create_audit_log(
+            db=db,
+            user_id=current_admin.id,
+            action="issue_note_created",
+            entity_type="issue",
+            entity_id=issue.id,
+            details={
+                "note_id": str(note.id),
+            },
+        )
+
         db.commit()
         db.refresh(note)
 
