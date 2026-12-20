@@ -13,6 +13,7 @@ from app.api.departments import router as departments_router
 from app.api.issues import router as issues_router
 from app.api.assignments import router as assignments_router
 from app.api.intelligence import router as intelligence_router
+from app.api.audit_logs import router as audit_logs_router
 
 
 app = FastAPI(
@@ -41,6 +42,7 @@ app.include_router(departments_router)
 app.include_router(issues_router)
 app.include_router(intelligence_router)
 app.include_router(assignments_router)
+app.include_router(audit_logs_router)
 
 
 @app.get("/")
