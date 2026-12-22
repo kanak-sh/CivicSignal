@@ -12,6 +12,7 @@ from app.models.status_history import StatusHistory
 from app.models.admin_note import AdminNote
 from app.models.category import Category
 from app.models.locality import Locality
+from app.models.notification import Notification
 from app.schemas.issue import IssueCreate, IssueResponse, IssueReportsResponse, IssueStatusUpdate, IssueStatusHistoryResponse, AdminNoteCreate, AdminNoteResponse
 from app.services.audit_log import create_audit_log
 
@@ -301,6 +302,16 @@ def update_issue_status(
             detail="Issue not found.",
         )
 
+    recipient_user_ids = (
+        db.query(Report.user_id)
+        .join(IssueReport, IssueReport.report_id == Report.id)
+        .filter(IssueReport.issue_id == issue.id)
+        .distinct()
+        .all()
+    )
+
+    recipient_user_ids = [row[0] for row in recipient_user_ids]
+
     new_status = status_data.status
     previous_status = issue.status
 
@@ -340,6 +351,18 @@ def update_issue_status(
                 "remarks": status_data.remarks,
             },
         )
+
+        for recipient_user_id in recipient_user_ids:
+            notification = Notification(
+                user_id=recipient_user_id,
+                title="Community Issue Status Updated",
+                message=(
+                    f"The status of '{issue.title}' has changed "
+                    f"from '{previous_status}' to '{new_status}'."
+                ),
+            )
+
+            db.add(notification)
 
         db.commit()
         db.refresh(issue)

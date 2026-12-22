@@ -14,7 +14,7 @@ from app.api.issues import router as issues_router
 from app.api.assignments import router as assignments_router
 from app.api.intelligence import router as intelligence_router
 from app.api.audit_logs import router as audit_logs_router
-
+from app.api.notifications import router as notifications_router
 
 app = FastAPI(
     title="CivicSignal API",
@@ -43,6 +43,7 @@ app.include_router(issues_router)
 app.include_router(intelligence_router)
 app.include_router(assignments_router)
 app.include_router(audit_logs_router)
+app.include_router(notifications_router)
 
 
 @app.get("/")
