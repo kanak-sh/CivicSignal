@@ -10,6 +10,9 @@ from app.services.audit_log import create_audit_log
 from app.models.assignment import Assignment
 from app.models.department import Department
 from app.models.issue import Issue
+from app.models.issue_report import IssueReport
+from app.models.report import Report
+from app.models.notification import Notification
 from app.models.status_history import StatusHistory
 from app.models.user import User
 from app.schemas.assignment import (
@@ -63,6 +66,16 @@ def create_assignment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only verified issues can receive a new assignment.",
         )
+
+    recipient_user_ids = (
+        db.query(Report.user_id)
+        .join(IssueReport, IssueReport.report_id == Report.id)
+        .filter(IssueReport.issue_id == issue.id)
+        .distinct()
+        .all()
+    )
+
+    recipient_user_ids = [row[0] for row in recipient_user_ids]
 
     department = (
         db.query(Department)
@@ -139,6 +152,18 @@ def create_assignment(
                 "department_name": department.name,
             },
         )
+
+        for recipient_user_id in recipient_user_ids:
+            notification = Notification(
+                user_id=recipient_user_id,
+                title="Community Issue Assigned",
+                message=(
+                    f"Your reported community issue '{issue.title}' "
+                    f"has been assigned to {department.name}."
+                ),
+            )
+
+            db.add(notification)
 
         db.commit()
         db.refresh(assignment)
@@ -244,6 +269,28 @@ def update_assignment(
             detail="Assignment not found.",
         )
 
+    community_issue = (
+        db.query(Issue)
+        .filter(Issue.id == assignment.issue_id)
+        .first()
+    )
+
+    if community_issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Related issue not found.",
+        )
+
+    recipient_user_ids = (
+        db.query(Report.user_id)
+        .join(IssueReport, IssueReport.report_id == Report.id)
+        .filter(IssueReport.issue_id == community_issue.id)
+        .distinct()
+        .all()
+    )
+
+    recipient_user_ids = [row[0] for row in recipient_user_ids]
+
     update_data = assignment_data.model_dump(exclude_unset=True)
 
     if "assigned_to" in update_data:
@@ -267,6 +314,7 @@ def update_assignment(
                 )
 
     issue = None
+    new_status = None
 
     if "status" in update_data:
         new_status = update_data.pop("status")
@@ -360,6 +408,34 @@ def update_assignment(
             },
         )
 
+        if new_status is not None:
+            notification_messages = {
+                "accepted": (
+                    f"The assignment for your reported community issue "
+                    f"'{community_issue.title}' has been accepted."
+                ),
+                "in_progress": (
+                    f"Work has started on your reported community issue "
+                    f"'{community_issue.title}'."
+                ),
+                "completed": (
+                    f"The assignment for your reported community issue "
+                    f"'{community_issue.title}' has been completed."
+                ),
+                "cancelled": (
+                    f"The assignment for your reported community issue "
+                    f"'{community_issue.title}' has been cancelled."
+                ),
+            }
+
+            for recipient_user_id in recipient_user_ids:
+                notification = Notification(
+                    user_id=recipient_user_id,
+                    title="Community Issue Assignment Updated",
+                    message=notification_messages[new_status],
+                )
+
+                db.add(notification)
         db.commit()
         db.refresh(assignment)
 
